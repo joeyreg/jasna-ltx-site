@@ -6,9 +6,9 @@
   var ACTOR_LIMIT = 48;
   var DAY = 86400000;
   var WINDOWS = { day: DAY, week: 7 * DAY, month: 30 * DAY };
-  var SORTS = ['score', 'added', 'date', 'votes'];
+  var SORTS = ['score', 'added', 'date', 'votes', 'random'];
   var STATUSES = ['all', 'ok', 'pending'];
-  var state = { q: '', actor: '', status: 'all', win: 'day', sort: 'score', visible: PAGE };
+  var state = { q: '', actor: '', status: 'all', win: 'day', sort: 'score', visible: PAGE, wantView: false, listId: '' };
   var data = null;
   var items = [];
   var byCode = new Map();
@@ -18,6 +18,13 @@
   var toastTimer = 0;
   var detailEl = null;
   var detailReturnFocus = null;
+  var detailCode = '';
+  var menuEl = null;
+  var menuReturnFocus = null;
+  var favorites = new Set();
+  var expects = new Set();
+  var playlists = [];
+  var randomSalt = Date.now();
 
   function $(selector, root) { return (root || document).querySelector(selector); }
   function $$(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
@@ -53,6 +60,52 @@
     return u;
   }
 
+  function safeRead(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      var value = JSON.parse(raw);
+      return value == null ? fallback : value;
+    } catch (e) { return fallback; }
+  }
+  function safeWrite(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+  }
+  function loadLocalState() {
+    var f = safeRead('ltx.favs.v1', []);
+    favorites = new Set(Array.isArray(f) ? f.filter(function (x) { return typeof x === 'string' && x; }) : []);
+    var ex = safeRead('ltx.expects.v1', []);
+    expects = new Set(Array.isArray(ex) ? ex.filter(function (x) { return typeof x === 'string' && x; }) : []);
+    var pl = safeRead('ltx.playlists.v1', []);
+    playlists = Array.isArray(pl) ? pl.filter(function (p) { return p && typeof p.id === 'string' && typeof p.name === 'string'; }).map(function (p) {
+      return { id: p.id, name: p.name, codes: Array.isArray(p.codes) ? p.codes.filter(function (x) { return typeof x === 'string'; }) : [], created: p.created || 0 };
+    }) : [];
+  }
+  function saveFavorites() { safeWrite('ltx.favs.v1', Array.from(favorites)); }
+  function saveExpects() { safeWrite('ltx.expects.v1', Array.from(expects)); }
+  function savePlaylists() { safeWrite('ltx.playlists.v1', playlists); }
+  function getPrefs() { var p = safeRead('ltx.prefs', {}); return p && typeof p === 'object' ? p : {}; }
+  function setPrefs(patch) { var p = getPrefs(); Object.keys(patch).forEach(function (k) { p[k] = patch[k]; }); safeWrite('ltx.prefs', p); }
+
+  function hashCode(s) {
+    var h = 2166136261;
+    s = String(s);
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+
+  function activeList() {
+    if (!state.listId) return null;
+    for (var i = 0; i < playlists.length; i++) if (playlists[i].id === state.listId) return playlists[i];
+    return null;
+  }
+
+  function normalizeCode(value) {
+    var c = String(value || '').trim().toUpperCase().replace(/[_\s]+/g, '-');
+    if (/^[A-Z]+[0-9]+$/.test(c)) c = c.replace(/^([A-Z]+)([0-9]+)$/, '$1-$2');
+    return c;
+  }
+
   function readUrl() {
     var p = new URLSearchParams(location.search);
     state.q = (p.get('q') || '').trim().slice(0, 120);
@@ -61,6 +114,8 @@
     var w = p.get('win');
     state.win = ['day', 'week', 'month', 'all'].indexOf(w) >= 0 ? w : ((state.q || state.actor) ? 'all' : 'day');
     state.sort = SORTS.indexOf(p.get('sort')) >= 0 ? p.get('sort') : 'score';
+    state.wantView = p.get('want') === '1';
+    state.listId = p.get('list') || '';
   }
 
   function writeUrl() {
@@ -70,6 +125,8 @@
     if (state.status !== 'all') p.set('status', state.status);
     if (state.win !== 'day') p.set('win', state.win);
     if (state.sort !== 'score') p.set('sort', state.sort);
+    if (state.wantView) p.set('want', '1');
+    if (state.listId) p.set('list', state.listId);
     var qs = p.toString();
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   }
@@ -113,6 +170,11 @@
     if (state.status === 'ok') out = out.filter(function (it) { return !it.pending; });
     else if (state.status === 'pending') out = out.filter(function (it) { return !!it.pending; });
     if (state.actor) out = out.filter(function (it) { return it.actors.indexOf(state.actor) >= 0; });
+    if (state.wantView) out = out.filter(function (it) { return favorites.has(it.code); });
+    if (state.listId) {
+      var lp = activeList();
+      if (lp) { var lpCodes = new Set(lp.codes); out = out.filter(function (it) { return lpCodes.has(it.code); }); }
+    }
     if (state.q) {
       var tokens = state.q.toLowerCase().split(/\s+/).filter(Boolean);
       out = out.filter(function (it) { return tokens.every(function (t) { return it._hay.indexOf(t) >= 0; }); });
@@ -128,6 +190,7 @@
       else if (state.sort === 'added') d = b._added - a._added;
       else if (state.sort === 'votes') d = b._votes - a._votes;
       else if (state.sort === 'date') d = String(b.date || '').localeCompare(String(a.date || ''));
+      else if (state.sort === 'random') d = hashCode(a.code + '|' + randomSalt) - hashCode(b.code + '|' + randomSalt);
       return d || b._added - a._added || String(a.code).localeCompare(String(b.code));
     });
     return out;
@@ -137,7 +200,8 @@
     var title = it.title_zh || it.title || it.code;
     var meta = it.actors.slice(0, 3).join(' · ');
     if (it.date) meta += (meta ? ' · ' : '') + it.date;
-    return '<a class="ssr-card" href="#movie=' + encodeURIComponent(it.code) + '" data-code="' + esc(it.code) + '">' +
+    var fav = favorites.has(it.code);
+    return '<div class="ltx-card-wrap"><a class="ssr-card" href="#movie=' + encodeURIComponent(it.code) + '" data-code="' + esc(it.code) + '">' +
       '<div class="ssr-thumb">' +
       (it._cover ? '<img src="' + esc(it._cover) + '" alt="' + esc(it.code + ' ' + (it.title || '')) + '" loading="lazy" decoding="async">' : '') +
       '<span class="ssr-code">' + esc(it.code) + '</span>' +
@@ -146,14 +210,18 @@
       '<div class="ssr-body">' +
       '<h2 class="ssr-title">' + esc(title) + '</h2>' +
       '<div class="ssr-meta">' + esc(meta) + '</div>' +
-      '</div></a>';
+      '</div></a>' +
+      '<button type="button" class="ltx-card-fav' + (fav ? ' on' : '') + '" data-card-fav="' + esc(it.code) + '" aria-pressed="' + (fav ? 'true' : 'false') + '" aria-label="' + (fav ? '取消收藏 ' : '加入收藏 ') + esc(it.code) + '" title="' + (fav ? '取消收藏' : '加入收藏') + '">' + (fav ? '♥' : '♡') + '</button></div>';
   }
 
   function renderGrid(list, total) {
     var grid = $('.ssr-grid');
     if (!grid) return;
     if (!list.length) {
-      grid.innerHTML = '<div class="ltx-empty">没有找到匹配的作品。换个关键词、演员或时间范围试试。</div>';
+      var emptyText = '没有找到匹配的作品。换个关键词、演员或时间范围试试。';
+      if (state.wantView) emptyText = '还没有收藏作品。点卡片右上角的 ♡ 就可以把作品加入收藏。';
+      else if (state.listId) emptyText = activeList() ? '这个片单里还没有作品。打开任意作品详情，在「收藏与片单」里加入这个片单。' : '这个片单不存在或已被删除。';
+      grid.innerHTML = '<div class="ltx-empty">' + emptyText + '</div>';
     } else {
       grid.innerHTML = list.map(cardHtml).join('');
     }
@@ -179,6 +247,8 @@
     var info = '找到 ' + total + ' 部';
     if (state.q) info += ' · 搜索：' + esc(state.q);
     if (state.actor) info += ' · 演员：' + esc(state.actor);
+    if (state.wantView) info = '收藏 · ' + info;
+    if (state.listId) info = '片单：' + esc(activeList() ? activeList().name : '已删除') + ' · ' + info;
     bar.innerHTML = '<div class="ssr-segs">' + segs + '</div>' +
       '<span class="ltx-result-info" id="ltx-result-info">' + info + '</span>';
   }
@@ -234,11 +304,13 @@
     renderGrid(list.slice(0, state.visible), list.length);
     renderToolbar(list.length);
     renderScoreBar();
+    updateTopMenuState();
   }
 
   function closeDetail() {
     if (!detailEl) return;
     detailEl.hidden = true;
+    detailCode = '';
     document.body.style.overflow = '';
     if (detailReturnFocus && typeof detailReturnFocus.focus === 'function') {
       try { detailReturnFocus.focus(); } catch (e) {}
@@ -250,10 +322,15 @@
   function showDetail(code) {
     if (!detailEl || !byCode.has(code)) return;
     var it = byCode.get(code);
+    detailCode = code;
     var title = it.title_zh || it.title || it.code;
     var alt = it.title && it.title !== title ? it.title : '';
     var meta = [it.maker, it.director, it.date].filter(Boolean).join(' · ');
     var genres = (it.genres || []).map(genreName).filter(Boolean);
+    var isFav = favorites.has(code);
+    var playlistPicker = playlists.length ? ('<select class="ltx-input" id="ltx-detail-list-select" aria-label="选择片单">' +
+      playlists.map(function (pl) { return '<option value="' + esc(pl.id) + '">' + esc(pl.name) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="ltx-mini" data-detail-addlist="' + esc(code) + '">加入片单</button>') : '';
     var actors = (it.actors || []).map(function (a) {
       return '<button type="button" class="ltx-chip" data-detail-actor="' + esc(a) + '">' + esc(a) + '</button>';
     }).join(' ');
@@ -272,6 +349,11 @@
       (meta ? '<div class="ltx-detail-meta">' + esc(meta) + '</div>' : '') +
       (actors ? '<div class="ltx-detail-field"><b>演员</b><div>' + actors + '</div></div>' : '') +
       (genres.length ? '<div class="ltx-detail-field"><b>类别</b><div>' + genres.map(function (g) { return '<span class="ltx-chip">' + esc(g) + '</span>'; }).join(' ') + '</div></div>' : '') +
+      '<div class="ltx-detail-field"><b>收藏与片单</b><div class="ltx-inline-row">' +
+      '<button type="button" class="ltx-mini' + (isFav ? ' on' : '') + '" data-detail-fav="' + esc(code) + '">' + (isFav ? '♥ 已收藏' : '♡ 加入收藏') + '</button>' +
+      playlistPicker +
+      '<button type="button" class="ltx-mini" data-detail-newlist="' + esc(code) + '">新建片单</button>' +
+      '</div></div>' +
       '<div class="ltx-detail-field ltx-detail-links"><b>资源链接</b><div>' + linksHtml + '</div></div>' +
       '<div class="ltx-detail-actions">' +
       (it.url ? '<a class="ltx-mini" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">JavDB 页面 ↗</a>' : '') +
@@ -291,6 +373,7 @@
       if (byCode.has(code)) showDetail(code); else { closeDetail(); showToast('没有找到这部作品'); }
     } else {
       if (detailEl) detailEl.hidden = true;
+      detailCode = '';
       document.body.style.overflow = '';
     }
   }
@@ -303,6 +386,27 @@
     document.body.appendChild(detailEl);
     detailEl.addEventListener('click', function (e) {
       if (e.target === detailEl || e.target.closest('#ltx-detail-x')) { closeDetail(); return; }
+      var dfav = e.target.closest('[data-detail-fav]');
+      if (dfav) { toggleFavorite(dfav.getAttribute('data-detail-fav')); return; }
+      var dal = e.target.closest('[data-detail-addlist]');
+      if (dal) {
+        var pick = $('#ltx-detail-list-select');
+        if (pick && pick.value) {
+          addCodeToPlaylist(pick.value, dal.getAttribute('data-detail-addlist'));
+          if (detailCode) showDetail(detailCode);
+        }
+        return;
+      }
+      var dnl = e.target.closest('[data-detail-newlist]');
+      if (dnl) {
+        var newName = window.prompt('新建片单名称', '');
+        if (newName && newName.trim()) {
+          var made = createPlaylist(newName.trim(), dnl.getAttribute('data-detail-newlist'));
+          if (made) showToast('已新建片单「' + made.name + '」');
+        }
+        if (detailCode) showDetail(detailCode);
+        return;
+      }
       var a = e.target.closest('[data-detail-actor]');
       if (a) {
         state.actor = a.getAttribute('data-detail-actor');
@@ -327,6 +431,364 @@
       if (e.key === 'Escape' && detailEl && !detailEl.hidden) closeDetail();
     });
     window.addEventListener('hashchange', syncDetailFromHash);
+  }
+
+  function updateTopMenuState() {
+    var wb = $('#ltx-want-btn');
+    if (wb) {
+      wb.classList.toggle('on', !!state.wantView);
+      wb.setAttribute('aria-pressed', state.wantView ? 'true' : 'false');
+      wb.title = state.wantView ? '返回全部作品' : '只看收藏的作品';
+    }
+    var wc = $('#ltx-want-count'); if (wc) wc.textContent = favorites.size ? String(favorites.size) : '';
+    var ec = $('#ltx-expect-count'); if (ec) ec.textContent = expects.size ? String(expects.size) : '';
+    var lb = $('#ltx-lists-btn'); if (lb) lb.classList.toggle('on', !!state.listId);
+    var st = $('#ltx-side-toggle');
+    if (st) st.setAttribute('aria-expanded', document.documentElement.classList.contains('side-collapsed') ? 'false' : 'true');
+    var pb = $('#ltx-profile-btn');
+    if (pb) {
+      var nick = '';
+      try { nick = localStorage.getItem('ltx.nickname') || ''; } catch (e) {}
+      pb.textContent = nick || '登录 / 注册';
+      pb.setAttribute('aria-label', nick ? '个人中心 ' + nick : '登录 / 注册');
+    }
+  }
+
+  function toggleFavorite(code) {
+    if (!code || !byCode.has(code)) return;
+    if (favorites.has(code)) favorites.delete(code); else favorites.add(code);
+    saveFavorites();
+    refresh(false);
+    if (detailEl && !detailEl.hidden && detailCode === code) showDetail(code);
+    showToast(favorites.has(code) ? '已收藏 ' + code : '已取消收藏 ' + code, 1800);
+  }
+
+  function addCodeToPlaylist(listId, code) {
+    var pl = null;
+    for (var i = 0; i < playlists.length; i++) if (playlists[i].id === listId) pl = playlists[i];
+    if (!pl) { showToast('片单不存在'); return false; }
+    if (pl.codes.indexOf(code) >= 0) { showToast('已在片单「' + pl.name + '」里'); return false; }
+    pl.codes.push(code);
+    savePlaylists();
+    showToast('已加入片单「' + pl.name + '」', 2000);
+    return true;
+  }
+
+  function createPlaylist(name, initialCode) {
+    name = String(name || '').trim().slice(0, 40);
+    if (!name) { showToast('请输入片单名称'); return null; }
+    for (var i = 0; i < playlists.length; i++) {
+      if (playlists[i].name === name) {
+        if (initialCode) addCodeToPlaylist(playlists[i].id, initialCode);
+        else showToast('片单「' + name + '」已存在');
+        return playlists[i];
+      }
+    }
+    var pl = { id: 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, codes: initialCode ? [initialCode] : [], created: Date.now() };
+    playlists.push(pl);
+    savePlaylists();
+    updateTopMenuState();
+    return pl;
+  }
+
+  function openMenuPanel(innerHtml) {
+    if (!menuEl) return;
+    menuReturnFocus = document.activeElement;
+    menuEl.innerHTML = '<div class="ltx-dialog ltx-panel" role="dialog" aria-modal="true" aria-labelledby="ltx-panel-title">' +
+      '<button type="button" class="ltx-detail-x" id="ltx-panel-close" aria-label="关闭">×</button>' + innerHtml + '</div>';
+    menuEl.hidden = false;
+    document.body.style.overflow = 'hidden';
+    var close = $('#ltx-panel-close');
+    if (close) close.focus();
+  }
+
+  function closeMenuPanel() {
+    if (!menuEl) return;
+    menuEl.hidden = true;
+    document.body.style.overflow = (detailEl && !detailEl.hidden) ? 'hidden' : '';
+    if (menuReturnFocus && typeof menuReturnFocus.focus === 'function') {
+      try { menuReturnFocus.focus(); } catch (e) {}
+    }
+    menuReturnFocus = null;
+  }
+
+  function openExpectPanel() {
+    var codes = Array.from(expects).sort();
+    var arrived = codes.filter(function (c) { return byCode.has(c); }).length;
+    var rows = codes.length ? codes.map(function (code) {
+      var it = byCode.get(code);
+      return '<div class="ltx-list-row"><div><code>' + esc(code) + '</code> ' +
+        (it ? '<span class="ltx-badge ok">已入库</span>' : '<span class="ltx-badge">等待中</span>') +
+        (it ? '<span class="ltx-muted">' + esc(it.title_zh || it.title || '') + '</span>' : '') +
+        '</div><div class="ltx-row-actions">' +
+        (it ? '<button type="button" class="ltx-mini" data-expect-view="' + esc(code) + '">查看</button>' : '') +
+        '<button type="button" class="ltx-mini" data-expect-remove="' + esc(code) + '">取消期待</button>' +
+        '</div></div>';
+    }).join('') : '<p class="ltx-muted">还没有期待的番号。添加想等上架的番号，入库后会显示提醒。</p>';
+    openMenuPanel('<h2 id="ltx-panel-title">期待</h2>' +
+      '<p class="ltx-muted">已入库 ' + arrived + ' / 共 ' + codes.length + ' 部</p>' +
+      '<form id="ltx-expect-form" class="ltx-field-row">' +
+      '<input id="ltx-expect-input" class="ltx-input" type="text" placeholder="输入番号，如 SSIS-001（支持空格/逗号批量）" aria-label="添加期待番号">' +
+      '<button class="ltx-primary" type="submit">添加</button></form>' +
+      '<div class="ltx-list">' + rows + '</div>');
+    var form = $('#ltx-expect-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var input = $('#ltx-expect-input');
+      addExpectCodes(input ? input.value : '');
+      openExpectPanel();
+    });
+  }
+
+  function addExpectCodes(text) {
+    var parts = String(text || '').split(/[\s,，、;；]+/);
+    var added = 0, skipped = 0;
+    parts.forEach(function (part) {
+      if (!part) return;
+      var code = normalizeCode(part);
+      if (!/^[A-Z0-9]+-[A-Z0-9]+$/.test(code)) { skipped++; return; }
+      if (expects.has(code)) { skipped++; return; }
+      if (expects.size >= 300) { skipped++; return; }
+      expects.add(code);
+      added++;
+    });
+    if (!added) { showToast('请输入有效的番号，例如 SSIS-001', 3000); return; }
+    saveExpects();
+    updateTopMenuState();
+    showToast('已添加 ' + added + ' 个期待番号' + (skipped ? '，跳过 ' + skipped + ' 个' : ''), 3000);
+  }
+
+  function openListsPanel() {
+    var rows = playlists.length ? playlists.map(function (pl) {
+      var inCatalog = 0;
+      pl.codes.forEach(function (c) { if (byCode.has(c)) inCatalog++; });
+      return '<div class="ltx-list-row"><div><b>' + esc(pl.name) + '</b> <span class="ltx-muted">' + pl.codes.length + ' 部' + (inCatalog !== pl.codes.length ? '（' + inCatalog + ' 部在库）' : '') + '</span></div>' +
+        '<div class="ltx-row-actions"><button type="button" class="ltx-mini" data-list-open="' + esc(pl.id) + '">打开</button>' +
+        '<button type="button" class="ltx-mini" data-list-delete="' + esc(pl.id) + '">删除</button></div></div>';
+    }).join('') : '<p class="ltx-muted">还没有片单。新建一个片单，然后在作品详情里点「加入片单」。</p>';
+    openMenuPanel('<h2 id="ltx-panel-title">片单</h2>' +
+      '<p class="ltx-muted">我的片单保存在此浏览器。打开片单后，可在顶部再点一次「片单」退出筛选。</p>' +
+      '<form id="ltx-list-create-form" class="ltx-field-row">' +
+      '<input id="ltx-new-list-name" class="ltx-input" type="text" maxlength="40" placeholder="新片单名称" aria-label="新片单名称">' +
+      '<button class="ltx-primary" type="submit">新建片单</button></form>' +
+      '<div class="ltx-list">' + rows + '</div>');
+    var form = $('#ltx-list-create-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var input = $('#ltx-new-list-name');
+      createPlaylist(input ? input.value : '');
+      openListsPanel();
+    });
+  }
+
+  function getClientId() {
+    var id = '';
+    try { id = localStorage.getItem('ltx.clientId') || ''; } catch (e) {}
+    if (!id) {
+      id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem('ltx.clientId', id); } catch (e) {}
+    }
+    return id;
+  }
+
+  function openSubmitPanel() {
+    openMenuPanel('<h2 id="ltx-panel-title">提交资源</h2>' +
+      '<p class="ltx-muted">每行一条：番号 + 链接。链接支持 ed2k、磁力链接和普通网址。提交后需要管理员审核。</p>' +
+      '<form id="ltx-submit-form"><textarea id="ltx-submit-text" class="ltx-textarea" rows="8" placeholder="SSIS-001 ed2k://...&#10;SSIS-002 magnet:?xt=urn:btih:..."></textarea>' +
+      '<div class="ltx-field-row"><button id="ltx-submit-action" class="ltx-primary" type="submit">提交</button><span id="ltx-submit-status" class="ltx-submit-status" role="status"></span></div></form>');
+    var form = $('#ltx-submit-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var box = $('#ltx-submit-text');
+      var btn = $('#ltx-submit-action');
+      var status = $('#ltx-submit-status');
+      if (!box || !btn) return;
+      var items = [];
+      box.value.split(/\r?\n/).forEach(function (line) {
+        line = line.trim();
+        if (!line) return;
+        var m = line.match(/^([^\s]+)\s+(.+)$/);
+        if (!m) return;
+        var code = normalizeCode(m[1]);
+        if (!/^[A-Z0-9]+-[A-Z0-9]+$/.test(code)) return;
+        items.push({ code: code, link: m[2].trim(), title: (byCode.get(code) && (byCode.get(code).title_zh || byCode.get(code).title)) || '' });
+      });
+      if (!items.length) { status.className = 'ltx-submit-status err'; status.textContent = '没有识别到有效行，请按“番号 链接”的格式填写。'; return; }
+      if (items.length > 20) items = items.slice(0, 20);
+      btn.disabled = true; status.className = 'ltx-submit-status'; status.textContent = '提交中…';
+      fetch('/api/submissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items, client: getClientId() }) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); })
+        .then(function (x) {
+          if (!x.ok || !x.j.ok) throw new Error(x.j.error || x.j.reason || ('HTTP ' + (x.ok ? 200 : '请求失败')));
+          status.className = 'ltx-submit-status ok'; status.textContent = '已提交 ' + items.length + ' 条，等待审核。';
+          box.value = '';
+          showToast('资源已提交，等待审核', 3000);
+        }).catch(function (err) {
+          status.className = 'ltx-submit-status err'; status.textContent = '提交失败：' + (err && err.message || err);
+        }).finally(function () { btn.disabled = false; });
+    });
+  }
+
+  function openChangelogPanel() {
+    openMenuPanel('<h2 id="ltx-panel-title">更新日志</h2>' +
+      '<ul class="ltx-log">' +
+      '<li><b>2026-12-25 · 顶部菜单补全</b>：补回收藏、期待、片单、提交资源、更新日志、设置、语言、登录 / 注册、女优栏开关等入口。</li>' +
+      '<li><b>2026-12-25 · 数据与更新</b>：目录补齐到 1 万条以上；修复“点更新后 8 秒误刷新”，部署成功后自动检测新数据。</li>' +
+      '<li><b>2026-12-25 · 原站首页样式</b>：按原站首页结构对齐搜索、排序、状态、评分时间窗口和卡片；女优栏只渲染前 48 位。</li>' +
+      '</ul>');
+  }
+
+  function applyThemeMode(mode) {
+    var t = mode === 'light' ? 'light' : (mode === 'system' ? ((window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark') : 'dark');
+    document.documentElement.dataset.theme = t;
+    var tc = document.querySelector('meta[name="theme-color"]');
+    if (tc) tc.content = t === 'light' ? '#f5f6f8' : '#0f1013';
+    var cs = document.querySelector('meta[name="color-scheme"]');
+    if (cs) cs.content = t;
+  }
+
+  function applyCoverMode() {
+    var p = getPrefs();
+    if (p.coverMode === 'landscape') document.documentElement.dataset.cover = 'landscape';
+    else delete document.documentElement.dataset.cover;
+  }
+
+  function openSettingsPanel() {
+    var mode = 'dark';
+    try { mode = localStorage.getItem('ltx.theme') || 'dark'; } catch (e) {}
+    if (['dark', 'light', 'system'].indexOf(mode) < 0) mode = 'dark';
+    var cm = getPrefs().coverMode === 'landscape' ? 'landscape' : 'portrait';
+    function pb(attr, value, label, active) {
+      return '<button type="button" class="ltx-pill-btn' + (active ? ' on' : '') + '" data-' + attr + '="' + value + '">' + label + '</button>';
+    }
+    openMenuPanel('<h2 id="ltx-panel-title">设置</h2>' +
+      '<p class="ltx-muted">这些设置只保存在此浏览器。</p>' +
+      '<div class="ltx-pref-group"><h3>外观主题</h3><p class="ltx-pref-desc">深色、浅色或跟随系统</p><div class="ltx-btn-row">' +
+      pb('theme-choice', 'dark', '深色', mode === 'dark') + pb('theme-choice', 'light', '浅色', mode === 'light') + pb('theme-choice', 'system', '跟随系统', mode === 'system') +
+      '</div></div>' +
+      '<div class="ltx-pref-group"><h3>卡片封面</h3><p class="ltx-pref-desc">主视图封面按竖图或横图显示</p><div class="ltx-btn-row">' +
+      pb('cover-choice', 'portrait', '竖图', cm === 'portrait') + pb('cover-choice', 'landscape', '横图', cm === 'landscape') +
+      '</div></div>' +
+      '<div class="ltx-pref-group"><h3>本地数据</h3><p class="ltx-pref-desc">收藏 ' + favorites.size + ' 部 · 期待 ' + expects.size + ' 个 · 片单 ' + playlists.length + ' 个</p></div>');
+    $$('[data-theme-choice]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-theme-choice');
+        try { localStorage.setItem('ltx.theme', v); } catch (e) {}
+        applyThemeMode(v);
+        openSettingsPanel();
+        showToast('外观主题已切换', 1600);
+      });
+    });
+    $$('[data-cover-choice]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-cover-choice');
+        setPrefs({ coverMode: v });
+        applyCoverMode();
+        openSettingsPanel();
+        showToast('卡片封面已切换', 1600);
+      });
+    });
+  }
+
+  function openLanguagePanel() {
+    openMenuPanel('<h2 id="ltx-panel-title">语言</h2>' +
+      '<p class="ltx-muted">当前界面语言：简体中文</p>' +
+      '<div class="ltx-btn-row"><button type="button" class="ltx-pill-btn on">简体中文</button></div>' +
+      '<p class="ltx-muted">原站其他语言需要原站客户端的翻译接口；当前版本只提供简体中文界面。</p>');
+  }
+
+  function openProfilePanel() {
+    var nick = '';
+    try { nick = localStorage.getItem('ltx.nickname') || ''; } catch (e) {}
+    openMenuPanel('<h2 id="ltx-panel-title">' + (nick ? '个人中心 · ' + esc(nick) : '个人中心') + '</h2>' +
+      '<p class="ltx-muted">当前是本地模式：收藏、期待和片单只保存在这个浏览器里。原站的邮箱登录、恢复码和跨设备云同步需要原站账号后端，本次没有接入。</p>' +
+      '<div class="ltx-account-stats"><div><b>' + favorites.size + '</b><span>收藏影片</span></div><div><b>' + expects.size + '</b><span>期待</span></div><div><b>' + playlists.length + '</b><span>我的片单</span></div></div>' +
+      '<div class="ltx-field-row"><input id="ltx-nickname" class="ltx-input" type="text" maxlength="24" placeholder="显示昵称（只保存在本机）" aria-label="显示昵称" value="' + esc(nick) + '"><button type="button" class="ltx-primary" id="ltx-nickname-save">保存</button></div>' +
+      '<p class="ltx-profile-note">想使用原站的登录 / 注册 / 云同步，可以打开 <a class="ltx-mini" href="https://ltxlib.dpdns.org/" target="_blank" rel="noopener noreferrer">原站 ↗</a>。</p>');
+    var save = $('#ltx-nickname-save');
+    if (save) save.addEventListener('click', function () {
+      var input = $('#ltx-nickname');
+      var v = input ? input.value.trim().slice(0, 24) : '';
+      try { if (v) localStorage.setItem('ltx.nickname', v); else localStorage.removeItem('ltx.nickname'); } catch (e) {}
+      updateTopMenuState();
+      openProfilePanel();
+      showToast(v ? '显示昵称已保存' : '已清除显示昵称', 1800);
+    });
+  }
+
+  function toggleSidebar() {
+    var collapsed = document.documentElement.classList.toggle('side-collapsed');
+    try { localStorage.setItem('ltx.sideCollapsed', collapsed ? '1' : '0'); } catch (e) {}
+    updateTopMenuState();
+  }
+
+  function toggleWantView() {
+    state.wantView = !state.wantView;
+    if (state.wantView) {
+      state.q = ''; state.actor = ''; state.status = 'all'; state.win = 'all'; state.listId = '';
+      var q = $('#ltx-q'); if (q) q.value = '';
+      renderSidebar();
+    }
+    state.visible = PAGE;
+    writeUrl();
+    refresh(true);
+    window.scrollTo(0, 0);
+  }
+
+  function openListById(id) {
+    var pl = null;
+    for (var i = 0; i < playlists.length; i++) if (playlists[i].id === id) pl = playlists[i];
+    if (!pl) return;
+    state.listId = id; state.wantView = false; state.status = 'all'; state.q = ''; state.actor = ''; state.win = 'all'; state.visible = PAGE;
+    var q = $('#ltx-q'); if (q) q.value = '';
+    closeMenuPanel();
+    writeUrl();
+    renderSidebar();
+    refresh(true);
+    window.scrollTo(0, 0);
+    showToast('已打开片单「' + pl.name + '」', 1800);
+  }
+
+  function initTopMenu() {
+    menuEl = document.createElement('div');
+    menuEl.id = 'ltx-panel-modal';
+    menuEl.className = 'ltx-modal';
+    menuEl.hidden = true;
+    document.body.appendChild(menuEl);
+    menuEl.addEventListener('click', function (e) {
+      if (e.target === menuEl || e.target.closest('#ltx-panel-close')) { closeMenuPanel(); return; }
+      var exv = e.target.closest('[data-expect-view]');
+      if (exv) { closeMenuPanel(); location.hash = '#movie=' + encodeURIComponent(exv.getAttribute('data-expect-view')); return; }
+      var exr = e.target.closest('[data-expect-remove]');
+      if (exr) {
+        var ec = exr.getAttribute('data-expect-remove');
+        expects.delete(ec); saveExpects(); updateTopMenuState(); openExpectPanel(); showToast('已取消期待 ' + ec, 1800); return;
+      }
+      var lo = e.target.closest('[data-list-open]');
+      if (lo) { openListById(lo.getAttribute('data-list-open')); return; }
+      var ld = e.target.closest('[data-list-delete]');
+      if (ld) {
+        var id = ld.getAttribute('data-list-delete');
+        for (var i = 0; i < playlists.length; i++) if (playlists[i].id === id) {
+          if (window.confirm('删除片单「' + playlists[i].name + '」？')) { playlists.splice(i, 1); savePlaylists(); if (state.listId === id) state.listId = ''; openListsPanel(); showToast('片单已删除', 1800); }
+          break;
+        }
+        return;
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && menuEl && !menuEl.hidden) closeMenuPanel();
+    });
+    function on(id, fn) { var el = $('#' + id); if (el) el.addEventListener('click', fn); }
+    on('ltx-side-toggle', toggleSidebar);
+    on('ltx-want-btn', toggleWantView);
+    on('ltx-expect-btn', openExpectPanel);
+    on('ltx-lists-btn', function () { if (state.listId) { state.listId = ''; writeUrl(); refresh(true); showToast('已退出片单筛选', 1500); } else { openListsPanel(); } });
+    on('ltx-submit-btn', openSubmitPanel);
+    on('ltx-changelog-btn', openChangelogPanel);
+    on('ltx-settings-btn', openSettingsPanel);
+    on('ltx-lang-btn', openLanguagePanel);
+    on('ltx-profile-btn', openProfilePanel);
   }
 
   function showToast(text, ms) {
@@ -419,9 +881,15 @@
     var sort = $('#ltx-sort');
     if (sort) {
       sort.value = state.sort;
-      sort.addEventListener('change', function () { state.sort = sort.value; state.visible = PAGE; writeUrl(); refresh(true); });
+      sort.addEventListener('change', function () {
+        state.sort = sort.value;
+        if (state.sort === 'random') randomSalt = Date.now();
+        state.visible = PAGE; writeUrl(); refresh(true);
+      });
     }
     document.addEventListener('click', function (e) {
+      var favBtn = e.target.closest('[data-card-fav]');
+      if (favBtn) { e.preventDefault(); e.stopPropagation(); toggleFavorite(favBtn.getAttribute('data-card-fav')); return; }
       var seg = e.target.closest('.ssr-seg');
       if (seg) { state.status = seg.getAttribute('data-status'); state.visible = PAGE; writeUrl(); refresh(true); return; }
       var win = e.target.closest('.ssr-score-win');
@@ -450,11 +918,15 @@
     return r.json();
   }).then(function (raw) {
     prepareData(raw);
+    loadLocalState();
+    try { applyThemeMode(localStorage.getItem('ltx.theme') || 'dark'); } catch (e) {}
+    applyCoverMode();
     var scoreBar = $('.ssr-score-bar');
     if (scoreBar) scoreBar.removeAttribute('aria-hidden');
     readUrl();
     bindControls();
     initDetail();
+    initTopMenu();
     renderSidebar();
     refresh(true);
     syncDetailFromHash();
