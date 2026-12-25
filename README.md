@@ -77,3 +77,12 @@ jasna-ltx/
 - 位于 `.github/workflows/sync.yml` 的 GitHub 定时机器人会在云端每 6 小时自动运行 `sync.js`。
 - 一旦检测到有新片发布，机器人会自动更新数据并提交到你的 GitHub。
 - Cloudflare 会在 10 秒内自动检测到 GitHub 变动，完成新资源的自动上线发布！
+
+
+---
+
+## 本 Fork 的 Cloudflare Pages 自动部署
+
+- 生产站点：https://javltx.victoryfg.cn
+- Cloudflare Pages 项目 `jasna-ltx` 已连接本仓库的 `main` 分支；`data/` 更新提交会自动部署。
+- 页面上的「更新」按钮由 Pages Function `/api/sync` 触发本仓库的 `sync.yml`。Cloudflare Pages 的 Production Secret `GITHUB_TOKEN` 使用仅限本仓库的 fine-grained token（Actions: Read and write）。
