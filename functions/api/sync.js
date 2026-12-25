@@ -1,5 +1,5 @@
 // POST /api/sync  -> 触发 GitHub Actions 更新工作流
-const REPO = 'DowenAI/jasna-ltx-site';
+const REPO = 'joeyreg/jasna-ltx-site';
 const WF = 'sync.yml';
 
 export async function onRequestPost({ env }) {
