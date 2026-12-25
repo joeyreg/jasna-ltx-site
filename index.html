@@ -204,7 +204,7 @@ button.ssr-seg.on,button.ssr-score-win.on{background:inherit}
 }
 
 </style>
-<script src="js/home-live.js?v=20261225-menu1" defer></script>
+<script src="js/home-live.js?v=20261225-prefs1" defer></script>
 <style id="ltx-menu-css">
 /* Top-menu restoration: original site entries + local-first panels */
 .ltx-top-actions{display:flex;align-items:center;gap:6px;margin-left:auto;min-width:0}
@@ -263,6 +263,26 @@ button.ssr-seg.on,button.ssr-score-win.on{background:inherit}
 .ltx-account-stats b{display:block;color:#ff5c7a;font-size:20px}
 .ltx-account-stats span{display:block;font-size:12px;color:#8c8f9a}
 .ltx-profile-note{font-size:12px;color:#8c8f9a;line-height:1.7}
+
+</style>
+<style id="ltx-prefs-css">
+/* Complete settings panel (same sections/toggles as the original site) */
+.ltx-pref-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:10px 0}
+.ltx-pref-label{font-size:13px;font-weight:600;white-space:nowrap}
+.ltx-pref-subtitle{font-size:12px;color:#8c8f9a;margin:14px 0 6px}
+.ltx-switch-btn i{font-style:normal;margin-left:5px;font-size:11px}
+.ltx-switch-btn i:empty{display:none}
+.ltx-pref-group .ltx-pill-btn{padding:5px 12px}
+.ltx-pref-group .ltx-field-row{margin:12px 0 4px}
+.ltx-pref-group .ltx-mini{font-size:12px}
+.ltx-card-detail{display:block;margin-top:4px;color:#8c8f9a;font-size:11px;line-height:1.3;cursor:pointer}
+.ltx-card-detail:hover{color:#ff5c7a}
+.ssr-subbadge{position:absolute;left:8px;bottom:8px;z-index:1;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border:0;border-radius:6px;background:rgba(255,92,122,.92);color:#fff;font:700 11px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer}
+.ssr-subbadge:hover{background:#ff5c7a}
+.ltx-clean-cover .ltx-card-wrap .ssr-code,.ltx-clean-cover .ltx-card-wrap .ssr-subbadge,.ltx-clean-cover .ltx-card-wrap .ltx-card-fav,.ltx-clean-cover .ltx-card-wrap .ltx-card-detail{opacity:0;transition:opacity .15s}
+.ltx-clean-cover .ltx-card-wrap:hover .ssr-code,.ltx-clean-cover .ltx-card-wrap:hover .ssr-subbadge,.ltx-clean-cover .ltx-card-wrap:hover .ltx-card-fav,.ltx-clean-cover .ltx-card-wrap:hover .ltx-card-detail,.ltx-clean-cover .ltx-card-wrap:focus-within .ssr-code,.ltx-clean-cover .ltx-card-wrap:focus-within .ssr-subbadge,.ltx-clean-cover .ltx-card-wrap:focus-within .ltx-card-fav,.ltx-clean-cover .ltx-card-wrap:focus-within .ltx-card-detail{opacity:1}
+.ltx-load-more:disabled{opacity:.35;cursor:default}
+.ltx-load-more:disabled:hover{border-color:#2a2c34;color:#e8e8ec}
 
 </style>
 </head>

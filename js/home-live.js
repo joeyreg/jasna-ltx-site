@@ -7,6 +7,9 @@
   var DAY = 86400000;
   var WINDOWS = { day: DAY, week: 7 * DAY, month: 30 * DAY };
   var SORTS = ['score', 'added', 'date', 'votes', 'random'];
+  var DMM_1_PREFIX = new Set('AEGE,AKDL,DANDY,DLDSS,DRPT,DVDES,FNS,FSDSS,FSET,FTAV,HAWA,HBAD,HNAMH,IENF,INDI,KIRE,MSFH,MTALL,NAMH,NAMHVR,NHDTA,NHDTB,NHDTC,NOSKN,PFT,PIH,RCTD,SDAB,SDAM,SDDE,SDEN,SDJS,SDMT,SDMU,SDNM,SDSI,SGKI,STAR,STARS,START,SUN,SVDVD,SVFLA,SVMGM,SVVRT,SW,SYBI'.split(','));
+  var DMM_118_PREFIX = new Set('ABP,ABS,BGN,CHN,DOCP,EDD,EIKR,EVO,FRD,GNAB,INU,JBS,JOB,MAS,MEK,PXH,SGA,SRS,TEM,WAT,YRZ'.split(','));
+  var PREF_DEFAULTS = { cleanNames: true, removeWantedOnDownload: false, askResourceOnDownload: true, originalTitle: false, showAdded: true, showDetail: true, showSubtitle: true, hideDownloaded: false, hideWanted: false, dmmCover: false, cleanCover: false, coverMode: 'portrait', browseMode: 'waterfall' };
   var STATUSES = ['all', 'ok', 'pending'];
   var state = { q: '', actor: '', status: 'all', win: 'day', sort: 'score', visible: PAGE, wantView: false, listId: '' };
   var data = null;
@@ -54,7 +57,7 @@
       var host = new URL(u).hostname.toLowerCase();
       if (host === 'pics.dmm.co.jp' || host === 'cf.javfree.me' || host === 'javfree.me' ||
           host.endsWith('.jdbstatic.com') || host === 'pbs.twimg.com' || host === 'video.twimg.com') {
-        return '/api/img?w=' + w + '&h=' + h + '&u=' + encodeURIComponent(u);
+        return '/api/img?w=' + w + (h ? '&h=' + h : '') + '&u=' + encodeURIComponent(u);
       }
     } catch (e) {}
     return u;
@@ -84,7 +87,13 @@
   function saveFavorites() { safeWrite('ltx.favs.v1', Array.from(favorites)); }
   function saveExpects() { safeWrite('ltx.expects.v1', Array.from(expects)); }
   function savePlaylists() { safeWrite('ltx.playlists.v1', playlists); }
-  function getPrefs() { var p = safeRead('ltx.prefs', {}); return p && typeof p === 'object' ? p : {}; }
+  function getPrefs() {
+    var stored = safeRead('ltx.prefs', {});
+    var p = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+    var out = {};
+    Object.keys(PREF_DEFAULTS).forEach(function (k) { out[k] = p[k] === undefined ? PREF_DEFAULTS[k] : p[k]; });
+    return out;
+  }
   function setPrefs(patch) { var p = getPrefs(); Object.keys(patch).forEach(function (k) { p[k] = patch[k]; }); safeWrite('ltx.prefs', p); }
 
   function hashCode(s) {
@@ -104,6 +113,33 @@
     var c = String(value || '').trim().toUpperCase().replace(/[_\s]+/g, '-');
     if (/^[A-Z]+[0-9]+$/.test(c)) c = c.replace(/^([A-Z]+)([0-9]+)$/, '$1-$2');
     return c;
+  }
+
+  function dmmCoverUrls(code) {
+    var m = /^([A-Za-z]+)-?(\d+)$/.exec(code || '');
+    if (!m) return [];
+    var prefix = m[1].toUpperCase();
+    var stem = prefix.toLowerCase() + m[2].padStart(5, '0');
+    var ids = DMM_1_PREFIX.has(prefix) ? ['1' + stem] : (DMM_118_PREFIX.has(prefix) ? ['118' + stem] : [stem, '1' + stem, '118' + stem]);
+    return ids.map(function (id) { return 'https://pics.dmm.co.jp/digital/video/' + id + '/' + id + 'pl.jpg'; });
+  }
+
+  function coverCandidates(it) {
+    var p = getPrefs();
+    var portrait = { url: it._cover || proxiedImage(it.cover, 360, 500), dmm: false };
+    var dmm = dmmCoverUrls(it.code).map(function (u) { return { url: proxiedImage(u, 480, 0), dmm: true }; });
+    var ordered = p.dmmCover ? dmm.concat([portrait]) : [portrait].concat(dmm);
+    var out = [];
+    var seen = new Set();
+    ordered.forEach(function (x) { if (x && x.url && !seen.has(x.url)) { seen.add(x.url); out.push(x); } });
+    return out;
+  }
+
+  function fmtAdded(ms) {
+    if (!ms) return '';
+    var d = new Date(Number(ms));
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
 
   function readUrl() {
@@ -171,6 +207,14 @@
     else if (state.status === 'pending') out = out.filter(function (it) { return !!it.pending; });
     if (state.actor) out = out.filter(function (it) { return it.actors.indexOf(state.actor) >= 0; });
     if (state.wantView) out = out.filter(function (it) { return favorites.has(it.code); });
+    else if (getPrefs().hideWanted) out = out.filter(function (it) { return !favorites.has(it.code); });
+    if (getPrefs().hideDownloaded) {
+      var downloadedCodes = safeRead('ltx.downloaded.v1', []);
+      if (Array.isArray(downloadedCodes) && downloadedCodes.length) {
+        var downloadedSet = new Set(downloadedCodes);
+        out = out.filter(function (it) { return !downloadedSet.has(it.code); });
+      }
+    }
     if (state.listId) {
       var lp = activeList();
       if (lp) { var lpCodes = new Set(lp.codes); out = out.filter(function (it) { return lpCodes.has(it.code); }); }
@@ -197,24 +241,36 @@
   }
 
   function cardHtml(it) {
-    var title = it.title_zh || it.title || it.code;
+    var p = getPrefs();
+    var title = p.originalTitle ? (it.title || it.title_zh || it.code) : (it.title_zh || it.title || it.code);
     var meta = it.actors.slice(0, 3).join(' · ');
     if (it.date) meta += (meta ? ' · ' : '') + it.date;
+    if (p.showAdded && it._added) meta += (meta ? ' · ' : '') + fmtAdded(it._added) + ' 入库';
     var fav = favorites.has(it.code);
+    var candidates = coverCandidates(it);
+    var cover = candidates[0] ? candidates[0].url : '';
+    var coverIsDmm = candidates[0] && candidates[0].dmm ? '1' : '0';
+    var coverQueue = JSON.stringify(candidates.slice(1));
+    var subtitleBadge = p.showSubtitle && it.subtitle
+      ? '<span class="ssr-subbadge" role="button" tabindex="0" data-subtitle-link="' + esc(it.subtitle) + '" title="下载中文字幕">字</span>' : '';
+    var detailLink = p.showDetail && it.url
+      ? '<span class="ltx-card-detail" role="link" tabindex="0" data-ext-link="' + esc(it.url) + '">详情 ↗</span>' : '';
     return '<div class="ltx-card-wrap"><a class="ssr-card" href="#movie=' + encodeURIComponent(it.code) + '" data-code="' + esc(it.code) + '">' +
       '<div class="ssr-thumb">' +
-      (it._cover ? '<img src="' + esc(it._cover) + '" alt="' + esc(it.code + ' ' + (it.title || '')) + '" loading="lazy" decoding="async">' : '') +
+      (cover ? '<img src="' + esc(cover) + '" data-cover-queue="' + esc(coverQueue) + '" data-cover-dmm="' + coverIsDmm + '" alt="' + esc(it.code + ' ' + (it.title || '')) + '" loading="lazy" decoding="async">' : '') +
       '<span class="ssr-code">' + esc(it.code) + '</span>' +
+      subtitleBadge +
       '<span class="ssr-score">★ ' + fmtScore(it.score) + '</span>' +
       '</div>' +
       '<div class="ssr-body">' +
       '<h2 class="ssr-title">' + esc(title) + '</h2>' +
       '<div class="ssr-meta">' + esc(meta) + '</div>' +
+      detailLink +
       '</div></a>' +
       '<button type="button" class="ltx-card-fav' + (fav ? ' on' : '') + '" data-card-fav="' + esc(it.code) + '" aria-pressed="' + (fav ? 'true' : 'false') + '" aria-label="' + (fav ? '取消收藏 ' : '加入收藏 ') + esc(it.code) + '" title="' + (fav ? '取消收藏' : '加入收藏') + '">' + (fav ? '♥' : '♡') + '</button></div>';
   }
 
-  function renderGrid(list, total) {
+  function renderGrid(list, total, pager) {
     var grid = $('.ssr-grid');
     if (!grid) return;
     if (!list.length) {
@@ -228,8 +284,17 @@
     var more = $('#ltx-more');
     var info = $('#ltx-more-info');
     if (more) {
-      more.hidden = total <= state.visible;
-      if (info) info.textContent = total ? ('已显示 ' + Math.min(state.visible, total) + ' / ' + total) : '';
+      if (pager) {
+        more.hidden = total <= 0;
+        more.innerHTML = '<button type="button" class="ltx-load-more" id="ltx-page-prev"' + (pager.page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+          '<span id="ltx-more-info">第 ' + pager.page + ' / ' + pager.pages + ' 页 · 共 ' + total + ' 部</span>' +
+          '<button type="button" class="ltx-load-more" id="ltx-page-next"' + (pager.page >= pager.pages ? ' disabled' : '') + '>下一页</button>';
+      } else {
+        more.hidden = total <= state.visible;
+        more.innerHTML = '<button class="ltx-load-more" id="ltx-load-more" type="button">显示更多</button><span id="ltx-more-info"></span>';
+        info = $('#ltx-more-info');
+        if (info) info.textContent = total ? ('已显示 ' + Math.min(state.visible, total) + ' / ' + total) : '';
+      }
     }
   }
 
@@ -301,7 +366,15 @@
     if (reset) state.visible = PAGE;
     if (!data) return;
     var list = filteredItems();
-    renderGrid(list.slice(0, state.visible), list.length);
+    var prefs = getPrefs();
+    if (prefs.browseMode === 'pagination') {
+      var pages = Math.max(1, Math.ceil(list.length / PAGE));
+      var page = Math.min(pages, Math.max(1, Math.ceil(state.visible / PAGE)));
+      state.visible = page * PAGE;
+      renderGrid(list.slice((page - 1) * PAGE, page * PAGE), list.length, { page: page, pages: pages });
+    } else {
+      renderGrid(list.slice(0, state.visible), list.length);
+    }
     renderToolbar(list.length);
     renderScoreBar();
     updateTopMenuState();
@@ -633,6 +706,7 @@
     openMenuPanel('<h2 id="ltx-panel-title">更新日志</h2>' +
       '<ul class="ltx-log">' +
       '<li><b>2026-12-25 · 顶部菜单补全</b>：补回收藏、期待、片单、提交资源、更新日志、设置、语言、登录 / 注册、女优栏开关等入口。</li>' +
+      '<li><b>2026-12-25 · 设置面板对齐</b>：补齐浏览、卡片显示、过滤与联动、下载与数据等原站设置；封面可选竖图/横图并支持 DMM 横版封面候选。</li>' +
       '<li><b>2026-12-25 · 数据与更新</b>：目录补齐到 1 万条以上；修复“点更新后 8 秒误刷新”，部署成功后自动检测新数据。</li>' +
       '<li><b>2026-12-25 · 原站首页样式</b>：按原站首页结构对齐搜索、排序、状态、评分时间窗口和卡片；女优栏只渲染前 48 位。</li>' +
       '</ul>');
@@ -651,26 +725,46 @@
     var p = getPrefs();
     if (p.coverMode === 'landscape') document.documentElement.dataset.cover = 'landscape';
     else delete document.documentElement.dataset.cover;
+    document.documentElement.classList.toggle('ltx-clean-cover', !!p.cleanCover);
   }
 
   function openSettingsPanel() {
     var mode = 'dark';
     try { mode = localStorage.getItem('ltx.theme') || 'dark'; } catch (e) {}
     if (['dark', 'light', 'system'].indexOf(mode) < 0) mode = 'dark';
-    var cm = getPrefs().coverMode === 'landscape' ? 'landscape' : 'portrait';
+    var p = getPrefs();
+    var cm = p.coverMode === 'landscape' ? 'landscape' : 'portrait';
+    var bm = p.browseMode === 'pagination' ? 'pagination' : 'waterfall';
     function pb(attr, value, label, active) {
       return '<button type="button" class="ltx-pill-btn' + (active ? ' on' : '') + '" data-' + attr + '="' + value + '">' + label + '</button>';
     }
+    function sw(key, label, tip) {
+      var on = !!p[key];
+      return '<button type="button" class="ltx-pill-btn ltx-switch-btn' + (on ? ' on' : '') + '" data-pref-toggle="' + key + '" role="switch" aria-checked="' + on + '" title="' + esc(tip) + '">' + label + '<i aria-hidden="true">' + (on ? '✓' : '') + '</i></button>';
+    }
     openMenuPanel('<h2 id="ltx-panel-title">设置</h2>' +
       '<p class="ltx-muted">这些设置只保存在此浏览器。</p>' +
-      '<div class="ltx-pref-group"><h3>外观主题</h3><p class="ltx-pref-desc">深色、浅色或跟随系统</p><div class="ltx-btn-row">' +
-      pb('theme-choice', 'dark', '深色', mode === 'dark') + pb('theme-choice', 'light', '浅色', mode === 'light') + pb('theme-choice', 'system', '跟随系统', mode === 'system') +
-      '</div></div>' +
-      '<div class="ltx-pref-group"><h3>卡片封面</h3><p class="ltx-pref-desc">主视图封面按竖图或横图显示</p><div class="ltx-btn-row">' +
-      pb('cover-choice', 'portrait', '竖图', cm === 'portrait') + pb('cover-choice', 'landscape', '横图', cm === 'landscape') +
-      '</div></div>' +
-      '<div class="ltx-pref-group"><h3>本地数据</h3><p class="ltx-pref-desc">收藏 ' + favorites.size + ' 部 · 期待 ' + expects.size + ' 个 · 片单 ' + playlists.length + ' 个</p></div>');
-    $$('[data-theme-choice]').forEach(function (b) {
+      '<div class="ltx-pref-group"><h3>浏览</h3>' +
+      '<div class="ltx-pref-line"><span class="ltx-pref-label">外观主题</span><div class="ltx-btn-row">' +
+      pb('theme-choice', 'dark', '深色', mode === 'dark') + pb('theme-choice', 'light', '浅色', mode === 'light') + pb('theme-choice', 'system', '系统', mode === 'system') + '</div></div>' +
+      '<div class="ltx-pref-line"><span class="ltx-pref-label" title="主视图封面按竖图或横图显示">卡片封面</span><div class="ltx-btn-row">' +
+      pb('cover-choice', 'portrait', '竖图', cm === 'portrait') + pb('cover-choice', 'landscape', '横图', cm === 'landscape') + '</div></div>' +
+      '<div class="ltx-pref-line"><span class="ltx-pref-label" title="瀑布流连续加载，分页逐页浏览">翻页方式</span><div class="ltx-btn-row">' +
+      pb('browse-choice', 'waterfall', '瀑布流', bm === 'waterfall') + pb('browse-choice', 'pagination', '分页', bm === 'pagination') + '</div></div>' +
+      '</div>' +
+      '<div class="ltx-pref-group"><h3>卡片显示</h3>' +
+      '<div class="ltx-pref-subtitle">封面</div><div class="ltx-btn-row">' +
+      sw('dmmCover', 'DMM 封面', '始终强制优先使用 DMM 封面') + sw('cleanCover', '纯净封面', '鼠标未移到封面上时隐藏番号、标记与操作按钮（评分保持显示）') + '</div>' +
+      '<div class="ltx-pref-subtitle">信息</div><div class="ltx-btn-row">' +
+      sw('originalTitle', '原标题', '显示日文原标题') + sw('showAdded', '入库时间', '卡片显示入库时间') + sw('showDetail', '详情链接', '显示 javdb / javbus 入口') + sw('showSubtitle', '字幕标识', '有中字时显示「字」角标，点击下载') + '</div>' +
+      '<div class="ltx-pref-subtitle">过滤与联动</div><div class="ltx-btn-row">' +
+      sw('hideDownloaded', '隐藏已下载', '列表中隐藏已下载作品（下次刷新时隐藏）') + sw('hideWanted', '隐藏收藏', '列表中隐藏收藏作品，收藏页保留（下次刷新时隐藏）') + sw('removeWantedOnDownload', '下载后移除收藏', '添加下载或设为已下载后自动移出收藏') + '</div>' +
+      '</div>' +
+      '<div class="ltx-pref-group"><h3>下载与数据</h3>' +
+      '<div class="ltx-btn-row">' + sw('cleanNames', '精简 ed2k 文件名', '仅保留番号与扩展名') + '</div>' +
+      '<div class="ltx-field-row"><button type="button" class="ltx-mini" id="ltx-dl-settings">下载设置</button><span class="ltx-muted">115 / aria2 / qBittorrent / CloudDrive2</span></div>' +
+      '<p class="ltx-pref-desc">本地数据：收藏 ' + favorites.size + ' 部 · 期待 ' + expects.size + ' 个 · 片单 ' + playlists.length + ' 个</p></div>');
+    $$('[data-theme-choice]', menuEl).forEach(function (b) {
       b.addEventListener('click', function () {
         var v = b.getAttribute('data-theme-choice');
         try { localStorage.setItem('ltx.theme', v); } catch (e) {}
@@ -679,14 +773,42 @@
         showToast('外观主题已切换', 1600);
       });
     });
-    $$('[data-cover-choice]').forEach(function (b) {
+    $$('[data-cover-choice]', menuEl).forEach(function (b) {
       b.addEventListener('click', function () {
         var v = b.getAttribute('data-cover-choice');
         setPrefs({ coverMode: v });
         applyCoverMode();
+        refresh(true);
         openSettingsPanel();
         showToast('卡片封面已切换', 1600);
       });
+    });
+    $$('[data-browse-choice]', menuEl).forEach(function (b) {
+      b.addEventListener('click', function () {
+        setPrefs({ browseMode: b.getAttribute('data-browse-choice') });
+        state.visible = PAGE;
+        refresh(true);
+        openSettingsPanel();
+        showToast('翻页方式已切换', 1600);
+      });
+    });
+    $$('[data-pref-toggle]', menuEl).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-pref-toggle');
+        var patch = {};
+        patch[key] = !p[key];
+        setPrefs(patch);
+        applyCoverMode();
+        refresh(false);
+        openSettingsPanel();
+        showToast('设置已保存', 1200);
+      });
+    });
+    var dlSettings = $('#ltx-dl-settings');
+    if (dlSettings) dlSettings.addEventListener('click', function () {
+      openMenuPanel('<h2 id="ltx-panel-title">下载设置</h2>' +
+        '<p class="ltx-muted">原站的下载设置需要接入 115 网页云下载、aria2、qBittorrent 或 CloudDrive2。当前版本没有内置下载器连接，因此此处只保留入口。</p>' +
+        '<p class="ltx-muted">已接入：收藏、期待、片单、提交资源、更新日志、外观与卡片显示设置。</p>');
     });
   }
 
@@ -887,7 +1009,34 @@
         state.visible = PAGE; writeUrl(); refresh(true);
       });
     }
+    function advanceCover(img) {
+      var queue = [];
+      try { queue = JSON.parse(img.getAttribute('data-cover-queue') || '[]'); } catch (err) {}
+      if (Array.isArray(queue) && queue.length) {
+        var next = queue.shift();
+        img.setAttribute('data-cover-queue', JSON.stringify(queue));
+        img.setAttribute('data-cover-dmm', next.dmm ? '1' : '0');
+        img.src = next.url;
+      } else {
+        img.style.display = 'none';
+      }
+    }
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || img.tagName !== 'IMG' || !img.hasAttribute('data-cover-queue')) return;
+      advanceCover(img);
+    }, true);
+    document.addEventListener('load', function (e) {
+      var img = e.target;
+      if (!img || img.tagName !== 'IMG' || img.getAttribute('data-cover-dmm') !== '1') return;
+      // DMM serves a 590x800 placeholder for missing covers; skip it and try the next candidate.
+      if (img.naturalWidth && img.naturalWidth < img.naturalHeight) advanceCover(img);
+    }, true);
     document.addEventListener('click', function (e) {
+      var subLink = e.target.closest('[data-subtitle-link]');
+      if (subLink) { e.preventDefault(); e.stopPropagation(); window.open(subLink.getAttribute('data-subtitle-link'), '_blank', 'noopener,noreferrer'); return; }
+      var extLink = e.target.closest('[data-ext-link]');
+      if (extLink) { e.preventDefault(); e.stopPropagation(); window.open(extLink.getAttribute('data-ext-link'), '_blank', 'noopener,noreferrer'); return; }
       var favBtn = e.target.closest('[data-card-fav]');
       if (favBtn) { e.preventDefault(); e.stopPropagation(); toggleFavorite(favBtn.getAttribute('data-card-fav')); return; }
       var seg = e.target.closest('.ssr-seg');
@@ -909,6 +1058,10 @@
       }
       var more = e.target.closest('#ltx-load-more');
       if (more) { state.visible += PAGE; refresh(false); }
+      var prevPage = e.target.closest('#ltx-page-prev');
+      if (prevPage) { state.visible = Math.max(PAGE, state.visible - PAGE); refresh(false); window.scrollTo(0, 0); return; }
+      var nextPage = e.target.closest('#ltx-page-next');
+      if (nextPage) { state.visible += PAGE; refresh(false); window.scrollTo(0, 0); }
     });
   }
 
