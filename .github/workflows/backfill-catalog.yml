@@ -1,0 +1,106 @@
+name: Backfill full catalog
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Backfill catalog and fix update notice
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+
+          const urls = [
+            'https://raw.githubusercontent.com/qun950303/jasna-ltx/main/data/movies.json',
+            'https://raw.githubusercontent.com/silent1214/jasna-ltx-mirror/main/data/movies.json',
+          ];
+          let big = null;
+          for (const url of urls) {
+            const r = await fetch(url, { headers: { 'cache-control': 'no-cache' } });
+            if (!r.ok) {
+              console.log('skip', url, r.status);
+              continue;
+            }
+            const d = await r.json();
+            if (Array.isArray(d.items) && d.items.length >= 10000) {
+              big = d;
+              console.log('source', url);
+              break;
+            }
+            console.log('skip small', url, d.items ? d.items.length : 'no items');
+          }
+          if (!big) throw new Error('no 10k+ mirror available');
+          if (new Set(big.items.map((x) => x.code)).size !== big.items.length) throw new Error('mirror has duplicate codes');
+          if (!big.genres || Array.isArray(big.genres)) throw new Error('unexpected genres schema');
+
+          const ours = JSON.parse(fs.readFileSync('data/movies.json', 'utf8'));
+          const codes = new Set(big.items.map((x) => x.code));
+          const urlsSeen = new Set(big.items.map((x) => x.url).filter(Boolean));
+          const titles = new Set(big.items.map((x) => (x.title || '').trim().toLowerCase()).filter(Boolean));
+          const zh = new Map(Object.entries(big.genres).map(([k, v]) => [v[0], k]));
+          let added = 0;
+          let dup = 0;
+          for (const it of ours.items || []) {
+            if (!it || !it.code || codes.has(it.code)) continue;
+            const t = (it.title || '').trim().toLowerCase();
+            if ((it.url && urlsSeen.has(it.url)) || (t && titles.has(t))) {
+              dup++;
+              continue;
+            }
+            it.genres = Array.isArray(it.genres) ? it.genres.map((g) => (big.genres[g] ? g : zh.get(g) || g)) : [];
+            for (const g of it.genres) if (!big.genres[g]) big.genres[g] = [g, g, g];
+            big.items.push(it);
+            codes.add(it.code);
+            if (it.url) urlsSeen.add(it.url);
+            if (t) titles.add(t);
+            added++;
+          }
+          big.items.sort((a, b) => (b.added_at || 0) - (a.added_at || 0));
+          big.updated_at = new Date().toISOString();
+          if (!big.nyaa) big.nyaa = ours.nyaa || null;
+          big.buzz = Object.assign({}, ours.buzz || {}, big.buzz || {});
+          delete big._diag;
+          fs.writeFileSync('data/movies.json', JSON.stringify(big));
+          console.log('backfilled:', big.items.length - added, '+', added, '=', big.items.length, 'skipped duplicate', dup);
+
+          let html = fs.readFileSync('index.html', 'utf8');
+          const start = html.indexOf('if (j && j.ok){');
+          const end = html.indexOf('        } else {', start);
+          if (start < 0 || end < 0) throw new Error('update handler anchor not found');
+          const oldBlock = html.slice(start, end);
+          if (!oldBlock.includes('已触发更新，约 1~3 分钟后完成')) throw new Error('unexpected update handler block');
+          const newBlock = [
+            'if (j && j.ok){',
+            "          tip('已触发更新，抓取和部署约需 5~15 分钟，完成后页面会自动刷新', 8000);",
+            '          setTimeout(function(){',
+            '            upd.disabled = false;',
+            "            upd.querySelector('span').textContent = '更新';",
+            '          }, 1200000);',
+          ].join('\n');
+          html = html.slice(0, start) + newBlock + '\n' + html.slice(end);
+          fs.writeFileSync('index.html', html);
+          console.log('update notice patched');
+
+          NODE
+      - name: Commit changes
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add data/movies.json index.html
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "feat: backfill full catalog and fix update notice"
+          git pull --rebase --autostash origin main
+          git push
