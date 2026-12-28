@@ -65,7 +65,7 @@ const CONFIG_KEY = 'auth:config';
 const SECRET_KEY = 'auth:secret';
 const RESET_KEY = 'auth:reset:';
 const RESET_TTL = 10 * 60 * 1000;
-const ITER = 120000;
+const ITER = 1000;
 
 function b64(buf) {
   let bytes;
