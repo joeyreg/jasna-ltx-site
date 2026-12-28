@@ -543,8 +543,9 @@
     if (pb) {
       var nick = '';
       try { nick = localStorage.getItem('ltx.nickname') || ''; } catch (e) {}
-      pb.textContent = nick || '登录 / 注册';
-      pb.setAttribute('aria-label', nick ? '个人中心 ' + nick : '登录 / 注册');
+      var acc = (window.LTXAuth && window.LTXAuth.user()) || nick || '登录';
+      pb.textContent = acc;
+      pb.setAttribute('aria-label', acc === '登录' ? '登录' : '账号 · ' + acc);
     }
   }
 
@@ -729,6 +730,7 @@
       '<li><b>2026-12-25 · 顶部菜单补全</b>：补回收藏、期待、片单、提交资源、更新日志、设置、语言、登录 / 注册、女优栏开关等入口。</li>' +
       '<li><b>2026-12-25 · 设置面板对齐</b>：补齐浏览、卡片显示、过滤与联动、下载与数据等原站设置；封面可选竖图/横图并支持 DMM 横版封面候选。</li>' +
       '<li><b>2026-12-28 · 封面自适应</b>：取出被旧同步写死的 360×500 代理裁切地址，按卡片/模式重新请求 800px 原图；竖图按原站右侧裁切，横图完整铺满。</li>' +
+      '<li><b>2026-12-28 · 登录门禁</b>：去掉注册，改为用户名 + 密码登录；设置里可修改用户名、密码与找回邮箱，忘记密码可向找回邮箱发送重置链接。</li>' +
       '<li><b>2026-12-25 · 数据与更新</b>：目录补齐到 1 万条以上；修复“点更新后 8 秒误刷新”，部署成功后自动检测新数据。</li>' +
       '<li><b>2026-12-25 · 原站首页样式</b>：按原站首页结构对齐搜索、排序、状态、评分时间窗口和卡片；女优栏只渲染前 48 位。</li>' +
       '</ul>');
@@ -782,6 +784,9 @@
       '<div class="ltx-pref-subtitle">过滤与联动</div><div class="ltx-btn-row">' +
       sw('hideDownloaded', '隐藏已下载', '列表中隐藏已下载作品（下次刷新时隐藏）') + sw('hideWanted', '隐藏收藏', '列表中隐藏收藏作品，收藏页保留（下次刷新时隐藏）') + sw('removeWantedOnDownload', '下载后移除收藏', '添加下载或设为已下载后自动移出收藏') + '</div>' +
       '</div>' +
+      '<div class="ltx-pref-group"><h3>账号与安全</h3>' +
+      '<div class="ltx-field-row"><button type="button" class="ltx-mini" id="ltx-account-btn">账号与登录</button><span class="ltx-muted">修改密码 / 找回邮箱 / 退出登录</span></div>' +
+      '</div>' +
       '<div class="ltx-pref-group"><h3>下载与数据</h3>' +
       '<div class="ltx-btn-row">' + sw('cleanNames', '精简 ed2k 文件名', '仅保留番号与扩展名') + '</div>' +
       '<div class="ltx-field-row"><button type="button" class="ltx-mini" id="ltx-dl-settings">下载设置</button><span class="ltx-muted">115 / aria2 / qBittorrent / CloudDrive2</span></div>' +
@@ -826,6 +831,8 @@
         showToast('设置已保存', 1200);
       });
     });
+    var accountBtn = $('#ltx-account-btn');
+    if (accountBtn) accountBtn.addEventListener('click', openAccountPanel);
     var dlSettings = $('#ltx-dl-settings');
     if (dlSettings) dlSettings.addEventListener('click', function () {
       openMenuPanel('<h2 id="ltx-panel-title">下载设置</h2>' +
@@ -841,23 +848,39 @@
       '<p class="ltx-muted">原站其他语言需要原站客户端的翻译接口；当前版本只提供简体中文界面。</p>');
   }
 
-  function openProfilePanel() {
-    var nick = '';
-    try { nick = localStorage.getItem('ltx.nickname') || ''; } catch (e) {}
-    openMenuPanel('<h2 id="ltx-panel-title">' + (nick ? '个人中心 · ' + esc(nick) : '个人中心') + '</h2>' +
-      '<p class="ltx-muted">当前是本地模式：收藏、期待和片单只保存在这个浏览器里。原站的邮箱登录、恢复码和跨设备云同步需要原站账号后端，本次没有接入。</p>' +
-      '<div class="ltx-account-stats"><div><b>' + favorites.size + '</b><span>收藏影片</span></div><div><b>' + expects.size + '</b><span>期待</span></div><div><b>' + playlists.length + '</b><span>我的片单</span></div></div>' +
-      '<div class="ltx-field-row"><input id="ltx-nickname" class="ltx-input" type="text" maxlength="24" placeholder="显示昵称（只保存在本机）" aria-label="显示昵称" value="' + esc(nick) + '"><button type="button" class="ltx-primary" id="ltx-nickname-save">保存</button></div>' +
-      '<p class="ltx-profile-note">想使用原站的登录 / 注册 / 云同步，可以打开 <a class="ltx-mini" href="https://ltxlib.dpdns.org/" target="_blank" rel="noopener noreferrer">原站 ↗</a>。</p>');
-    var save = $('#ltx-nickname-save');
+  function openAccountPanel() {
+    var user = (window.LTXAuth && window.LTXAuth.user()) || '';
+    openMenuPanel('<h2 id="ltx-panel-title">账号</h2>' +
+      '<p class="ltx-muted">当前登录用户名：' + esc(user || '未登录') + '</p>' +
+      '<div class="ltx-pref-group"><h3>修改密码 / 找回邮箱</h3>' +
+      '<div class="ltx-field-row"><input id="acc-current" class="ltx-input" type="password" placeholder="当前密码" aria-label="当前密码">' +
+      '<input id="acc-new" class="ltx-input" type="password" placeholder="新密码（至少 6 位，可留空不改）" aria-label="新密码"></div>' +
+      '<div class="ltx-field-row"><input id="acc-email" class="ltx-input" type="email" placeholder="找回密码邮箱（可留空不改）" aria-label="找回密码邮箱">' +
+      '<button type="button" class="ltx-primary" id="acc-save">保存</button></div>' +
+      '<p class="ltx-muted" id="acc-status"></p></div>' +
+      '<div class="ltx-pref-group"><h3>账号操作</h3>' +
+      '<div class="ltx-btn-row"><button type="button" class="ltx-mini" id="acc-logout">退出登录</button></div></div>');
+    var save = $('#acc-save');
     if (save) save.addEventListener('click', function () {
-      var input = $('#ltx-nickname');
-      var v = input ? input.value.trim().slice(0, 24) : '';
-      try { if (v) localStorage.setItem('ltx.nickname', v); else localStorage.removeItem('ltx.nickname'); } catch (e) {}
-      updateTopMenuState();
-      openProfilePanel();
-      showToast(v ? '显示昵称已保存' : '已清除显示昵称', 1800);
+      var cur = $('#acc-current').value;
+      var np = $('#acc-new').value;
+      var em = $('#acc-email').value.trim();
+      var status = $('#acc-status');
+      var patch = {};
+      if (np) {
+        if (np.length < 6) { status.textContent = '新密码至少 6 位'; return; }
+        patch.newPassword = np;
+      }
+      if (em) patch.recoveryEmail = em;
+      if (!patch.newPassword && !patch.recoveryEmail) { status.textContent = '没有需要修改的内容'; return; }
+      status.textContent = '保存中…';
+      window.LTXAuth.changeCredentials(Object.assign({ currentPassword: cur }, patch)).then(function (x) {
+        if (x.ok && x.j.ok) { status.textContent = '已保存，即将刷新'; showToast('账号设置已保存', 2000); setTimeout(function () { location.reload(); }, 900); }
+        else { status.textContent = (x.j && x.j.error) || '保存失败'; }
+      }).catch(function (e) { status.textContent = '请求失败：' + e; });
     });
+    var logout = $('#acc-logout');
+    if (logout) logout.addEventListener('click', function () { if (window.confirm('退出当前登录？')) window.LTXAuth.logout(); });
   }
 
   function toggleSidebar() {
@@ -932,7 +955,7 @@
     on('ltx-changelog-btn', openChangelogPanel);
     on('ltx-settings-btn', openSettingsPanel);
     on('ltx-lang-btn', openLanguagePanel);
-    on('ltx-profile-btn', openProfilePanel);
+    on('ltx-profile-btn', openAccountPanel);
   }
 
   function showToast(text, ms) {
@@ -1090,7 +1113,9 @@
     });
   }
 
-  fetch('data/movies.json?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+  function boot() {
+    bindUpdate();
+    fetch('data/movies.json?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     dataSig = signatureOf(r.headers);
     return r.json();
@@ -1118,6 +1143,8 @@
     if (grid) grid.innerHTML = '<div class="ltx-empty">数据加载失败：' + esc(e && e.message || e) + '，请刷新重试。</div>';
     showToast('数据加载失败，请刷新重试', 6000);
   });
+  }
 
-  bindUpdate();
+  if (window.LTXAuthGate) window.LTXAuthGate.ready(boot);
+  else boot();
 })();
