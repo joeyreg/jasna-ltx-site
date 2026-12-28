@@ -49,9 +49,28 @@
 
   // jdbstatic/DMM reject ordinary image requests from this site with a Cloudflare block.
   // Route catalog covers and avatars through the existing same-origin image proxy.
+  // Older sync versions stored a pre-cropped /api/img?w=360&h=500 URL in data. Unwrap its
+  // original source first, so portrait/landscape card sizes can request the proper image
+  // instead of reusing that fixed portrait thumbnail forever.
+  function unwrapImageUrl(value) {
+    var s = String(value || '');
+    for (var i = 0; i < 3; i++) {
+      try {
+        var u = new URL(s, location.origin);
+        if (u.pathname === '/api/img') {
+          var inner = u.searchParams.get('u');
+          if (inner) { s = inner; continue; }
+        }
+      } catch (e) {}
+      break;
+    }
+    return s;
+  }
+
   function proxiedImage(value, w, h) {
     if (!value) return '';
-    var u = String(value);
+    var u = unwrapImageUrl(value);
+    if (!u) return '';
     if (u.indexOf('/api/img') === 0) return u;
     try {
       var host = new URL(u).hostname.toLowerCase();
@@ -126,8 +145,8 @@
 
   function coverCandidates(it) {
     var p = getPrefs();
-    var portrait = { url: it._cover || proxiedImage(it.cover, 360, 500), dmm: false };
-    var dmm = dmmCoverUrls(it.code).map(function (u) { return { url: proxiedImage(u, 480, 0), dmm: true }; });
+    var portrait = { url: it._cover || proxiedImage(it.cover, 800, 0), dmm: false };
+    var dmm = dmmCoverUrls(it.code).map(function (u) { return { url: proxiedImage(u, 800, 0), dmm: true }; });
     var ordered = p.dmmCover ? dmm.concat([portrait]) : [portrait].concat(dmm);
     var out = [];
     var seen = new Set();
@@ -181,7 +200,9 @@
       it._score = num(it.score);
       it._added = num(it.added_at);
       it._votes = num(it.votes);
-      it._cover = proxiedImage(it.cover, 360, 500);
+      // Keep the source aspect ratio and request a full-size 800px-wide source; the CSS then
+      // crops with the original site's object-position rules for 竖图/横图.
+      it._cover = proxiedImage(it.cover, 800, 0);
       var gs = [];
       if (Array.isArray(it.genres)) {
         it.genres.forEach(function (g) { var n = genreName(g); if (n) gs.push(n); });
@@ -707,6 +728,7 @@
       '<ul class="ltx-log">' +
       '<li><b>2026-12-25 · 顶部菜单补全</b>：补回收藏、期待、片单、提交资源、更新日志、设置、语言、登录 / 注册、女优栏开关等入口。</li>' +
       '<li><b>2026-12-25 · 设置面板对齐</b>：补齐浏览、卡片显示、过滤与联动、下载与数据等原站设置；封面可选竖图/横图并支持 DMM 横版封面候选。</li>' +
+      '<li><b>2026-12-28 · 封面自适应</b>：取出被旧同步写死的 360×500 代理裁切地址，按卡片/模式重新请求 800px 原图；竖图按原站右侧裁切，横图完整铺满。</li>' +
       '<li><b>2026-12-25 · 数据与更新</b>：目录补齐到 1 万条以上；修复“点更新后 8 秒误刷新”，部署成功后自动检测新数据。</li>' +
       '<li><b>2026-12-25 · 原站首页样式</b>：按原站首页结构对齐搜索、排序、状态、评分时间窗口和卡片；女优栏只渲染前 48 位。</li>' +
       '</ul>');
@@ -1028,9 +1050,12 @@
     }, true);
     document.addEventListener('load', function (e) {
       var img = e.target;
-      if (!img || img.tagName !== 'IMG' || img.getAttribute('data-cover-dmm') !== '1') return;
+      if (!img || img.tagName !== 'IMG' || !img.hasAttribute('data-cover-queue')) return;
       // DMM serves a 590x800 placeholder for missing covers; skip it and try the next candidate.
-      if (img.naturalWidth && img.naturalWidth < img.naturalHeight) advanceCover(img);
+      if (img.getAttribute('data-cover-dmm') === '1' && img.naturalWidth && img.naturalWidth < img.naturalHeight) {
+        advanceCover(img);
+        return;
+      }
     }, true);
     document.addEventListener('click', function (e) {
       var subLink = e.target.closest('[data-subtitle-link]');
