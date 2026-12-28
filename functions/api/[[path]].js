@@ -291,6 +291,7 @@ export async function onRequest(context) {
       return json({
         ok: true,
         status: 'ok',
+        deploy: 'authfix-3',
         data: {
           comments: c.length,
           submissions: s.length,
