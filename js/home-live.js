@@ -731,6 +731,7 @@
       '<li><b>2026-12-25 · 设置面板对齐</b>：补齐浏览、卡片显示、过滤与联动、下载与数据等原站设置；封面可选竖图/横图并支持 DMM 横版封面候选。</li>' +
       '<li><b>2026-12-28 · 封面自适应</b>：取出被旧同步写死的 360×500 代理裁切地址，按卡片/模式重新请求 800px 原图；竖图按原站右侧裁切，横图完整铺满。</li>' +
       '<li><b>2026-12-28 · 登录门禁</b>：去掉注册，改为用户名 + 密码登录；设置里可修改用户名、密码与找回邮箱，忘记密码可向找回邮箱发送重置链接。</li>' +
+      '<li><b>2026-12-28 · 数据鉴权</b>：作品数据改为登录后通过 /api/data 下发，未登录无法直接读取目录数据。</li>' +
       '<li><b>2026-12-25 · 数据与更新</b>：目录补齐到 1 万条以上；修复“点更新后 8 秒误刷新”，部署成功后自动检测新数据。</li>' +
       '<li><b>2026-12-25 · 原站首页样式</b>：按原站首页结构对齐搜索、排序、状态、评分时间窗口和卡片；女优栏只渲染前 48 位。</li>' +
       '</ul>');
@@ -993,6 +994,8 @@
     });
   }
 
+  function authToken() { try { return localStorage.getItem('ltx.authToken') || ''; } catch (e) { return ''; } }
+
   function signatureOf(h) {
     return [h.get('etag') || '', h.get('last-modified') || '', h.get('content-length') || ''].join('|');
   }
@@ -1015,7 +1018,7 @@
 
   function checkDataChanged() {
     if (reloading) return;
-    fetch('data/movies.json?ping=' + Date.now(), { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+    fetch('/api/data?ping=' + Date.now(), { method: 'HEAD', cache: 'no-store', headers: { Authorization: 'Bearer ' + authToken() } }).then(function (r) {
       if (!r.ok) return;
       var s = signatureOf(r.headers);
       if (!dataSig) { dataSig = s; return; }
@@ -1115,7 +1118,7 @@
 
   function boot() {
     bindUpdate();
-    fetch('data/movies.json?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+    fetch('/api/data?ts=' + Date.now(), { cache: 'no-store', headers: { Authorization: 'Bearer ' + authToken() } }).then(function (r) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     dataSig = signatureOf(r.headers);
     return r.json();
