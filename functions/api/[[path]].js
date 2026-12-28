@@ -68,7 +68,10 @@ const RESET_TTL = 10 * 60 * 1000;
 const ITER = 120000;
 
 function b64(buf) {
-  const bytes = new Uint8Array(buf);
+  let bytes;
+  if (buf instanceof ArrayBuffer) bytes = new Uint8Array(buf);
+  else if (buf instanceof Uint8Array) bytes = buf;
+  else bytes = new TextEncoder().encode(String(buf));
   let s = '';
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s);
