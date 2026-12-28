@@ -2,7 +2,6 @@
  * Jasna-LTX API —— Cloudflare Pages Functions（同域 /api/*）
  * 数据存 KV 绑定 LTX_KV
  */
-import * as authApi from './auth.js';
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
@@ -289,12 +288,6 @@ export async function onRequest(context) {
     if (path.indexOf('/api/v2/') === 0) {
       if (path === '/api/v2/app/version') return json({ ok: true, version: 'v4.6.0' });
       return json({ ok: true, data: {} });
-    }
-
-    if (path === '/api/auth' || path.indexOf('/api/auth/') === 0) {
-      if (method === 'GET') return await authApi.onRequestGet({ env });
-      if (method === 'POST') return await authApi.onRequestPost({ request, env });
-      return authApi.onRequestOptions();
     }
 
     return err('not found', 404);
