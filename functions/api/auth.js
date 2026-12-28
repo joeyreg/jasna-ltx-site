@@ -83,7 +83,7 @@ export async function onRequestOptions() {
 
 export async function onRequestGet({ env }) {
   const cfg = await getConfig(env);
-  return json({ setup: !cfg, ok: true });
+  return json({ setup: !cfg, ok: true, authJs: 'v2' });
 }
 
 export async function onRequestPost({ request, env }) {
