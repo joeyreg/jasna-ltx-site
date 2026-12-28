@@ -264,6 +264,8 @@ authApi.onRequestPost = async function ({ request, env }) {
   return json({ ok: false, error: 'not found' }, 404);
 }
 
+authApi.getSecret = getSecret;
+authApi.verifyToken = verifyToken;
 })();
 export async function onRequest(context) {
   const { request, env } = context;
@@ -503,6 +505,21 @@ export async function onRequest(context) {
       return await authApi.onRequestOptions();
     }
 
+    if (path === '/api/data' && (method === 'GET' || method === 'HEAD')) {
+      const secret = await authApi.getSecret(env);
+      const auth = request.headers.get('Authorization') || '';
+      const token = auth.replace(/^Bearer\s+/i, '').trim() || request.headers.get('x-ltx-token') || '';
+      const user = await authApi.verifyToken(secret, token);
+      if (!user) return json({ ok: false, error: '请先登录' }, 401);
+      try {
+        const meta = await fetch(new URL('data/movies.json', request.url), { method: method === 'HEAD' ? 'HEAD' : 'GET', cache: 'no-store' });
+        if (!meta.ok) return json({ ok: false, error: '数据不存在' }, 404);
+        const len = meta.headers.get('content-length') || '';
+        if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': len } });
+        const body = await meta.text();
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': len } });
+      } catch (e) { return json({ ok: false, error: '读取数据失败' }, 500); }
+    }
     return err('not found', 404);
   } catch (e) {
     return err('server error: ' + (e && e.message ? e.message : 'unknown'), 500);
