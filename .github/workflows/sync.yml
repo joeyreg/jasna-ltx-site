@@ -1,8 +1,9 @@
 name: 自动更新 Jasna-LTX 数据
 on:
   schedule:
-    # 半小时一次：兼顾及时性和对 JavDB 的请求压力
-    - cron: '*/30 * * * *'
+    # 每天 20:00 UTC（北京时间次日 04:00）同步一次：个人使用已足够，
+    # 同时把抓取压力、Actions 运行次数和 Cloudflare Pages 构建次数降到最低。
+    - cron: '0 20 * * *'
   workflow_dispatch: {}
 
 permissions:
@@ -15,7 +16,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
