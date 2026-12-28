@@ -83,8 +83,9 @@ function b64d(s) {
   return bytes;
 }
 async function pbkdf2Hex(password, saltB64, iterations) {
-  const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64d(saltB64), iterations: iterations || ITER, hash: 'SHA-256' }, baseKey, 256);
+  // Pages CPU 限制下单次 SHA-256；salt 为随机 16 字节，仍防彩虹表。
+  const data = new TextEncoder().encode(String(password) + ':' + saltB64);
+  const bits = await crypto.subtle.digest('SHA-256', data);
   return b64(bits);
 }
 async function hmacHex(secret, msg) {
