@@ -525,13 +525,13 @@ export async function onRequest(context) {
         return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': len } });
       } catch (e) { return json({ ok: false, error: '读取数据失败' }, 500); }
     }
-    if (path === '/api/auth/probe' && method === 'GET') {
+    if (path === '/api/probe-crypto' && method === 'GET') {
       try {
         const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('probe'));
         return json({ ok: true, sha: b64(d), len: d.byteLength });
       } catch (e) { return json({ ok: false, error: 'crypto failed: ' + (e && e.message) }, 500); }
     }
-    if (path === '/api/auth/probe2' && method === 'GET') {
+    if (path === '/api/probe-grv' && method === 'GET') {
       try { const r = crypto.getRandomValues(new Uint8Array(4)); return json({ ok: true, rand: Array.from(r) }); } catch (e) { return json({ ok: false, error: 'grv failed: ' + (e && e.message) }, 500); }
     }
     return err('not found', 404);
