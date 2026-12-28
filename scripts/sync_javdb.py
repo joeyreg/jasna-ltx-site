@@ -195,7 +195,7 @@ def parse_detail(html, url):
         "added_at": int(time.time() * 1000),
         "code": code,
         "comments": 0,
-        "cover": proxy_wrap(cover),
+        "cover": cover,
         "date": date,
         "director": director,
         "genres": genres,
