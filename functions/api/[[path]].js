@@ -155,6 +155,7 @@ authApi.onRequestPost = async function ({ request, env }) {
   try { body = await request.json(); } catch (e) { body = {}; }
 
   if (path === '/api/auth/setup') {
+    try {
     const cfg = await getConfig(env);
     if (cfg) return json({ ok: false, error: '账号已初始化，请直接登录' }, 400);
     const username = String(body.username || '').trim();
@@ -169,6 +170,7 @@ authApi.onRequestPost = async function ({ request, env }) {
     const config = { username: username, salt: saltB64, hash: hash, iterations: ITER, recoveryEmail: recoveryEmail, updatedAt: Date.now() };
     await env.LTX_KV.put(CONFIG_KEY, JSON.stringify(config));
     return json({ ok: true });
+    } catch (e) { return json({ ok: false, error: 'SETUP_ERR: ' + (e && e.message || String(e)) }, 500); }
   }
 
   if (path === '/api/auth/login') {
