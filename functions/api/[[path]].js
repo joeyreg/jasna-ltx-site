@@ -519,7 +519,7 @@ export async function onRequest(context) {
       const user = await authApi.verifyToken(secret, token);
       if (!user) return json({ ok: false, error: '请先登录' }, 401);
       try {
-        const meta = await fetch(new URL('data/movies.json', request.url), { method: method === 'HEAD' ? 'HEAD' : 'GET', cache: 'no-store' });
+        const meta = await fetch(new URL('/data/movies.json', request.url), { method: method === 'HEAD' ? 'HEAD' : 'GET', cache: 'no-store' });
         if (!meta.ok) return json({ ok: false, error: '数据不存在' }, 404);
         const len = meta.headers.get('content-length') || '';
         if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': len } });
@@ -530,7 +530,7 @@ export async function onRequest(context) {
     if (path === '/api/probe-crypto' && method === 'GET') {
       try {
         const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('probe'));
-        return json({ ok: true, sha: b64(d), len: d.byteLength });
+        return json({ ok: true, sha: Array.from(new Uint8Array(d)).map(x=>x.toString(16)).join(''), len: d.byteLength });
       } catch (e) { return json({ ok: false, error: 'crypto failed: ' + (e && e.message) }, 500); }
     }
     if (path === '/api/probe-grv' && method === 'GET') {
